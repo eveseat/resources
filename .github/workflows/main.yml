@@ -1,27 +1,62 @@
-name: Update SDE to latest
-on: 
-  workflow_dispatch:
+name: Update SDE
 
+# Every SeAT install on eveapi 5.0.40 or later moves to the published build on its next SDE
+# update, so this only runs by hand. It never changes the other keys in sde.json: older
+# releases still read those.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Fuzzwork build, such as 3857798_20261217_124503. Empty for the newest one.'
+        type: string
+        default: ''
+      publish:
+        description: 'Publish the build if it passes. Leave off to only check it.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-sde
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Update Script
+
+      - name: Pick the build
+        id: build
+        env:
+          BUILD: ${{ inputs.build }}
         run: |
-          OLDVERS=$(cat sde.json | grep -E -o "([0-9]{8}-TRANQUILITY)"  | uniq)
-          NEWVERS=$(curl -s https://www.fuzzwork.co.uk/dump/latest/ | grep -E -o "([0-9]{8}-TRANQUILITY)"  | uniq)
+          if [ -z "$BUILD" ]; then
+            BUILD=$(curl -fsSL https://www.fuzzwork.co.uk/dump/ | grep -oE '[0-9]+_[0-9]{8}_[0-9]{6}' | sort -uV | tail -n 1)
+          fi
 
-          echo "$OLDVERS -> $NEWVERS" 
+          if ! [[ "$BUILD" =~ ^[0-9]+_[0-9]{8}_[0-9]{6}$ ]]; then
+            echo "::error::'$BUILD' is not a build name"
+            exit 1
+          fi
 
-          sed -i "s/$OLDVERS/$NEWVERS/g" ./tools/generate_sde_json.php
-          sed -i "s/$OLDVERS/$NEWVERS/g" sde.json
-          
-          git config --local user.name  ${{ github.actor }}        
-          git config --local user.email "${{ github.actor }}@users.noreply.github.com"
-          VERS=$(cat sde.json | grep -E -o "([0-9]{8}-TRANQUILITY)"  | uniq)
-          echo "$VERS"
-          
-          git diff --exit-code || ( git add sde.json ./tools/generate_sde_json.php && git commit -m "Update SDE to $VERS")
+          echo "new=$BUILD" >> "$GITHUB_OUTPUT"
+
+      - name: Check the build
+        env:
+          NEW: ${{ steps.build.outputs.new }}
+        run: bash tools/check_sde.sh "$NEW"
+
+      - name: Publish the build
+        if: inputs.publish && github.ref == 'refs/heads/master'
+        env:
+          NEW: ${{ steps.build.outputs.new }}
+        run: |
+          sed -i "s/\"sde_version\": \".*\"/\"sde_version\": \"$NEW\"/" sde.json
+
+          git config --local user.name "$GITHUB_ACTOR"
+          git config --local user.email "$GITHUB_ACTOR@users.noreply.github.com"
+          git diff --exit-code || git commit -m "Update SDE to $NEW" sde.json
           git push

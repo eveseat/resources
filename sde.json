@@ -1,5 +1,6 @@
 {
     "version": "old/sde-20250707-TRANQUILITY",
+    "sde_version": "3857798_20261217_124503",
     "url": "https:\/\/www.fuzzwork.co.uk\/dump\/:version\/",
     "format": ".sql.bz2",
     "tables": [
